@@ -1,0 +1,4 @@
+#NEXUS
+begin trees;
+	tree tree_1 = [&R] (seq1:0.080168,(seq2:8.85E-4,(seq4:0.003043,seq3:0.003809):7.66E-4):7.66E-4);
+end;

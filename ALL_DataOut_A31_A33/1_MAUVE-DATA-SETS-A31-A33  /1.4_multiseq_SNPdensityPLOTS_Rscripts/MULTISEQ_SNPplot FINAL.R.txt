@@ -1,0 +1,272 @@
+# ============================================================
+# MULTISEQ_SNPplot FINAL SCRIPT (COMPLETE)
+# Pairwise SNP density -> capped visualization, heatmap + stacked lines
+# ============================================================
+
+library(ggplot2)
+library(openxlsx)
+library(dplyr)
+library(tidyr)
+library(cowplot)   # optional, used if combined PDF is requested
+
+# ==== USER SETUP ====
+setwd("/Users/jk/Desktop")                 # change if you want
+input_file <- "11v9.14-snps-b.txt"          # change to your file
+bin_width <- 1000                                  # default 1 kb (changeable)
+max_snp_kb <- 30                                   # cap for visualization (SNPs per kb)
+heatmap_color <- "grey"                            # "grey", "red", "green", or "custom"
+custom_colors <- c("yellow","orange","red")        # used only when heatmap_color == "custom"
+create_combined_pdf <- FALSE                       # set TRUE to create *_ALL_PLOTS.pdf
+
+# ==== CREATE OUTPUT FOLDER ====
+input_name <- tools::file_path_sans_ext(basename(input_file))
+output_dir <- file.path(getwd(), paste0(input_name, "_Rplots_cappedSNPs"))
+if (!dir.exists(output_dir)) dir.create(output_dir)
+cat("Outputs will be saved in folder:", output_dir, "\n\n")
+
+# ==== LOAD FILE ====
+snp_data <- read.table(input_file, header = TRUE, sep = "\t", stringsAsFactors = FALSE)
+colnames(snp_data) <- make.names(colnames(snp_data))
+# remove rows with 'N' in SNP.pattern (as in your original script)
+if ("SNP.pattern" %in% colnames(snp_data)) {
+  snp_data <- snp_data[!grepl("N", snp_data$SNP.pattern), ]
+} else {
+  stop("Input file must contain 'SNP.pattern' column.")
+}
+# use sequence_1_PosInContg as base coordinate for binning
+if (! "sequence_1_PosInContg" %in% colnames(snp_data)) stop("Missing column 'sequence_1_PosInContg'")
+snp_data$SNP_position <- as.numeric(snp_data$sequence_1_PosInContg)
+
+# ==== PARSE SNP PATTERN INTO seq1..seqN columns (if not already present) ====
+if (!"SNP.pattern" %in% colnames(snp_data)) stop("Input must have 'SNP.pattern' column")
+num_seqs <- nchar(snp_data$SNP.pattern[1])
+pattern_split <- do.call(rbind, strsplit(as.character(snp_data$SNP.pattern), split = ""))
+colnames(pattern_split) <- paste0("seq", 1:num_seqs)
+snp_data <- cbind(snp_data, pattern_split)
+
+# ==== DETECT SEQUENCE LABELS (from sequence_X_Contig columns) ====
+contig_cols <- grep("sequence_\\d+_Contig", colnames(snp_data), value = TRUE)
+if (length(contig_cols) == 0) {
+  # fallback: name sequences seq1..seqN if contig cols not present
+  sequence_labels <- setNames(paste0("seq", 1:num_seqs), paste0("seq", 1:num_seqs))
+} else {
+  sequence_labels <- sapply(contig_cols, function(col) {
+    values <- unique(snp_data[[col]])
+    values <- values[values != "null"]
+    if (length(values) == 0) return(NA)
+    sub("\\..*$", "", values[1])
+  })
+  names(sequence_labels) <- paste0("seq", seq_along(sequence_labels))
+}
+
+# ==== AUTO-DETECT REFERENCE SEQUENCE (like your original script) ====
+first_ref <- unique(snp_data$sequence_1_Contig)
+first_ref <- first_ref[first_ref != "null"][1]
+ref_seq_id <- if (!is.na(first_ref)) sub("\\..*$", "", first_ref) else sequence_labels[[1]]
+cat("\nReference sequence detected:", ref_seq_id, "\n")
+ref_index <- which(sequence_labels == ref_seq_id)
+if (length(ref_index) == 0) ref_index <- 1L
+reference_seq <- paste0("seq", ref_index)
+
+# ==== PREPARE FOR PAIRWISE BINNING ====
+target_seqs <- setdiff(names(sequence_labels), reference_seq)
+if (length(target_seqs) == 0) stop("No target sequences detected for pairwise comparison.")
+pairwise_list <- list()
+summary_rows <- list()
+
+# We'll track min/max bin start across pairs so we can make a common grid
+all_bin_starts <- c()
+
+for (target_seq in target_seqs) {
+  label <- paste0(sequence_labels[[reference_seq]], "v", sequence_labels[[target_seq]])
+  cat("Processing pair:", label, "\n")
+  
+  # Keep only positions where reference and target differ (and neither is a gap)
+  pairwise_df <- snp_data %>%
+    filter(.data[[reference_seq]] != .data[[target_seq]]) %>%
+    filter(.data[[reference_seq]] != "-" & .data[[target_seq]] != "-") %>%
+    select(SNP_position)
+  
+  if (nrow(pairwise_df) == 0) {
+    warning(paste("No SNPs found for", label, "- skipping."))
+    next
+  }
+  
+  # Binning (bin start coordinates in bp)
+  range_min <- min(pairwise_df$SNP_position, na.rm = TRUE)
+  range_max <- max(pairwise_df$SNP_position, na.rm = TRUE)
+  start <- floor(range_min / bin_width) * bin_width
+  end   <- ceiling((range_max + 1) / bin_width) * bin_width
+  bins  <- seq(start, end, by = bin_width)
+  bin_starts <- bins[-length(bins)]
+  all_bin_starts <- c(all_bin_starts, bin_starts)
+  
+  binned_snps <- data.frame(Bin = bin_starts, SNPs_kb = 0)
+  for (i in seq_along(bin_starts)) {
+    snps_in_bin <- sum(pairwise_df$SNP_position >= bins[i] & pairwise_df$SNP_position < bins[i+1])
+    binned_snps$SNPs_kb[i] <- snps_in_bin / (bin_width / 1000)  # SNPs per kb
+  }
+  
+  # keep original (uncapped) if you want; but for plotting we'll cap
+  binned_snps$SNPs_kb_capped <- pmin(binned_snps$SNPs_kb, max_snp_kb)
+  binned_snps$Reference <- sequence_labels[[reference_seq]]
+  binned_snps$Target <- sequence_labels[[target_seq]]
+  binned_snps$Pair <- label
+  
+  pairwise_list[[label]] <- binned_snps
+  
+  # === Summary per pair ===
+  avg_snp_density <- mean(binned_snps$SNPs_kb)
+  total_snps <- nrow(pairwise_df)
+  distance_kb <- (range_max - range_min) / 1000
+  
+  summary_rows[[label]] <- data.frame(
+    Reference = binned_snps$Reference[1],
+    Target = binned_snps$Target[1],
+    Avg_SNPs_per_kb = round(avg_snp_density, 3),
+    Total_SNPs = total_snps,
+    Distance_kb = round(distance_kb, 3)
+  )
+  
+  # Save per-pair TXT + XLSX
+  txt_path <- file.path(output_dir, paste0("snp_bins_", label, ".txt"))
+  xlsx_path <- file.path(output_dir, paste0("snp_bins_", label, ".xlsx"))
+  write.table(binned_snps[,c("Bin","SNPs_kb","SNPs_kb_capped")], file = txt_path, sep = "\t", row.names = FALSE, quote = FALSE)
+  wb_pair <- createWorkbook()
+  addWorksheet(wb_pair, "SNPs per kb")
+  writeData(wb_pair, "SNPs per kb", binned_snps[,c("Bin","SNPs_kb","SNPs_kb_capped","Reference","Target")])
+  saveWorkbook(wb_pair, file = xlsx_path, overwrite = TRUE)
+  
+  # Per-pair line plot (PNG + PDF)
+  p_line <- ggplot(binned_snps, aes(x = Bin/1000, y = SNPs_kb_capped)) +   # x in kb
+    geom_line(color = "black", linewidth = 0.6) +
+    geom_hline(yintercept = 0, color = "grey50", linewidth = 0.2) +
+    ylim(0, max_snp_kb) +
+    labs(title = paste("SNP Density:", label),
+         x = "Genomic position (kb)",
+         y = "SNPs per kb (capped)") +
+    theme_minimal(base_size = 12)
+  
+  ggsave(filename = file.path(output_dir, paste0("SNPs_lines_", label, ".png")), plot = p_line, width = 12, height = 3, dpi = 300)
+  ggsave(filename = file.path(output_dir, paste0("SNPs_lines_", label, ".pdf")), plot = p_line, width = 12, height = 3)
+}
+
+# If no pairwise data collected:
+if (length(pairwise_list) == 0) {
+  stop("No pairwise SNP data was generated. Check your input file and SNP.pattern formatting.")
+}
+
+# ==== Build common bin grid and heatmap dataframe (so all pairs share same x-axis) ====
+overall_min <- min(all_bin_starts)
+overall_max <- max(all_bin_starts)
+common_bins <- seq(overall_min, overall_max, by = bin_width)
+
+heatmap_rows <- lapply(names(pairwise_list), function(lbl) {
+  df <- pairwise_list[[lbl]]
+  merged <- data.frame(Bin = common_bins) %>%
+    left_join(df %>% select(Bin, SNPs_kb_capped), by = "Bin")
+  merged$SNPs_kb_capped[is.na(merged$SNPs_kb_capped)] <- 0
+  merged$Pair <- lbl
+  # keep Reference/Target for convenience (pull from df)
+  merged$Reference <- df$Reference[1]
+  merged$Target <- df$Target[1]
+  merged
+})
+heatmap_df <- bind_rows(heatmap_rows)
+
+# order Pair factor for plotting top->bottom same as names(pairwise_list)
+heatmap_df$Pair <- factor(heatmap_df$Pair, levels = rev(names(pairwise_list)))
+
+# ==== Choose heatmap fill scale based on heatmap_color option ====
+if (heatmap_color == "grey") {
+  fill_scale <- scale_fill_gradient(low = "white", high = "black", limits = c(0, max_snp_kb), oob = scales::squish)
+} else if (heatmap_color == "red") {
+  fill_scale <- scale_fill_gradient(low = "white", high = "red", limits = c(0, max_snp_kb), oob = scales::squish)
+} else if (heatmap_color == "green") {
+  fill_scale <- scale_fill_gradient(low = "white", high = "darkgreen", limits = c(0, max_snp_kb), oob = scales::squish)
+} else if (heatmap_color == "custom") {
+  fill_scale <- scale_fill_gradientn(colors = custom_colors, limits = c(0, max_snp_kb), oob = scales::squish)
+} else {
+  fill_scale <- scale_fill_gradient(low = "white", high = "black", limits = c(0, max_snp_kb), oob = scales::squish)
+}
+
+# ==== Heatmap (PNG + PDF) ====
+p_heatmap <- ggplot(heatmap_df, aes(x = Bin/1000, y = Pair, fill = SNPs_kb_capped)) +
+  geom_tile() +
+  fill_scale +
+  geom_hline(yintercept = seq(0.5, length(pairwise_list) + 0.5, by = 1), color = "white", linewidth = 0.2) +
+  labs(title = "SNP Density Heatmap (capped)",
+       x = "Genomic position (kb)",
+       y = "Pairwise alignments",
+       fill = "SNPs / kb") +
+  theme_minimal(base_size = 12) +
+  theme(axis.text.y = element_text(size = 10))
+
+# Height scaled by number of pairs so each pair has enough room visually
+n_pairs <- length(pairwise_list)
+heatmap_height <- max(4, 0.6 * n_pairs + 2)   # some sensible scaling
+
+ggsave(filename = file.path(output_dir, paste0(input_name, "_heatmap.png")), plot = p_heatmap, width = 12, height = heatmap_height, dpi = 300)
+ggsave(filename = file.path(output_dir, paste0(input_name, "_heatmap.pdf")), plot = p_heatmap, width = 12, height = heatmap_height)
+
+# ==== Stacked line plot (one facet per pair) ====
+# use the common_bins-based data so lines align across pairs
+p_stacked <- ggplot(heatmap_df, aes(x = Bin/1000, y = SNPs_kb_capped, group = Pair)) +
+  geom_line(color = "black", linewidth = 0.6) +
+  geom_hline(yintercept = 0, color = "grey50", linewidth = 0.2) +
+  facet_wrap(~Pair, ncol = 1, scales = "fixed", strip.position = "left") +
+  ylim(0, max_snp_kb) +
+  labs(title = "Stacked SNP Density Plots (pairwise alignments)",
+       x = "Genomic position (kb)",
+       y = "SNPs per kb (capped)") +
+  theme_minimal(base_size = 12) +
+  theme(strip.text.y = element_text(angle = 180, hjust = 0.5))
+
+stacked_height <- max(4, 1.5 * n_pairs)   # scale each panel
+ggsave(filename = file.path(output_dir, paste0(input_name, "_stacked_lines.png")), plot = p_stacked, width = 12, height = stacked_height, dpi = 300)
+ggsave(filename = file.path(output_dir, paste0(input_name, "_stacked_lines.pdf")), plot = p_stacked, width = 12, height = stacked_height)
+
+# ==== Optional: combined PDF with all per-pair line plots, heatmap, stacked lines ====
+if (isTRUE(create_combined_pdf)) {
+  # Collect per-pair plots (we recreate them in the loop below for printing)
+  plots_for_pdf <- list()
+  # per-pair line plots
+  for (lbl in names(pairwise_list)) {
+    df <- pairwise_list[[lbl]]
+    p <- ggplot(df, aes(x = Bin/1000, y = SNPs_kb_capped)) +
+      geom_line(color = "black", linewidth = 0.6) +
+      geom_hline(yintercept = 0, color = "grey50", linewidth = 0.2) +
+      ylim(0, max_snp_kb) +
+      labs(title = paste("SNP Density:", lbl),
+           x = "Genomic position (kb)",
+           y = "SNPs per kb (capped)") +
+      theme_minimal(base_size = 12)
+    plots_for_pdf[[lbl]] <- p
+  }
+  # add heatmap and stacked
+  plots_for_pdf[["Heatmap"]] <- p_heatmap
+  plots_for_pdf[["Stacked"]] <- p_stacked
+  
+  pdf(file.path(output_dir, paste0(input_name, "_ALL_PLOTS.pdf")), width = 12, height = 8)
+  for (nm in names(plots_for_pdf)) {
+    print(plots_for_pdf[[nm]])
+    grid::grid.newpage()
+  }
+  dev.off()
+  cat("Combined PDF created:", file.path(output_dir, paste0(input_name, "_ALL_PLOTS.pdf")), "\n")
+}
+
+# ==== SUMMARY TABLE ====
+summary_df <- bind_rows(summary_rows)
+summary_txt  <- file.path(output_dir, paste0(input_name, "_pairwise_summary.txt"))
+summary_xlsx <- file.path(output_dir, paste0(input_name, "_pairwise_summary.xlsx"))
+
+write.table(summary_df, summary_txt, sep = "\t", row.names = FALSE, quote = FALSE)
+
+wb_sum <- createWorkbook()
+addWorksheet(wb_sum, "Summary")
+writeData(wb_sum, "Summary", summary_df)
+saveWorkbook(wb_sum, summary_xlsx, overwrite = TRUE)
+
+cat("\nAll outputs written to:", output_dir, "\n")
+

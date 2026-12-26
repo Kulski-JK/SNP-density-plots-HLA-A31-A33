@@ -1,0 +1,171 @@
+# MULTISEQ_SNPplot_v3_Lite.R
+# Skeleton upgrade (v3 Lite)
+# NOTE: This is a starting point retaining the core workflow.
+# Replace input_file and setwd as needed.
+# This version has pairwise_summary.xlsx, snp_bins_*.xlsx. 
+# SNPs_lines_*.png, SNPs_lines_*.pdf, SNPs_lines_stacked.png, SNPs_lines_stacked.pdf.
+
+library(ggplot2)
+library(openxlsx)
+library(dplyr)
+library(cowplot)   # optional, used if combined PDF is requested
+
+setwd("/Users/jk/Desktop")
+input_file <- "A33_18v41-48_snps.txt"
+bin_width <- 1000
+max_snp_kb <- 30
+
+extract_label <- function(x){
+  if (is.na(x) || x=="null") return(NA_character_)
+  p <- strsplit(x,"#")[[1]]
+  if(length(p)>=2) paste0(p[1],"_",p[2]) else sub("\\..*$","",x)
+}
+
+snp_data <- read.delim(input_file,
+                       sep="\t",
+                       header=TRUE,
+                       check.names=TRUE,
+                       quote="",
+                       comment.char="",
+                       stringsAsFactors=FALSE)
+
+colnames(snp_data) <- make.names(colnames(snp_data))
+
+if(!"SNP.pattern" %in% names(snp_data))
+  stop("Missing SNP.pattern column")
+
+num_seqs <- nchar(snp_data$SNP.pattern[1])
+
+pattern_split <- do.call(rbind,strsplit(snp_data$SNP.pattern,""))
+colnames(pattern_split) <- paste0("seq",seq_len(num_seqs))
+snp_data <- cbind(snp_data,pattern_split)
+
+contig_cols <- grep("^sequence_[0-9]+_Contig$",names(snp_data),value=TRUE)
+sequence_labels <- sapply(contig_cols,function(cc){
+  vals <- unique(snp_data[[cc]])
+  vals <- vals[vals!="null"]
+  extract_label(vals[1])
+})
+names(sequence_labels) <- paste0("seq",seq_along(sequence_labels))
+
+reference_seq <- names(sequence_labels)[1]
+
+cat("Detected",length(sequence_labels),"sequences\n")
+cat("Reference:",sequence_labels[[1]],"\n")
+
+outdir <- paste0(tools::file_path_sans_ext(basename(input_file)),"_Rplots")
+dir.create(outdir,showWarnings=FALSE)
+
+summary_rows <- list()
+stack_list <- list()
+
+for(target in names(sequence_labels)[-1]){
+  
+  pair <- paste(sequence_labels[[reference_seq]],
+                "vs",
+                sequence_labels[[target]])
+  
+  df <- snp_data |>
+    filter(.data[[reference_seq]] != .data[[target]]) |>
+    filter(.data[[reference_seq]]!="-",
+           .data[[target]]!="-")
+  
+  if(nrow(df)==0) next
+  
+  pos <- as.numeric(df$sequence_1_PosInContg)
+  
+  breaks <- seq(floor(min(pos)/bin_width)*bin_width,
+                ceiling(max(pos)/bin_width)*bin_width+bin_width,
+                by=bin_width)
+  
+  h <- hist(pos,breaks=breaks,plot=FALSE)
+  
+  bins <- data.frame(
+    Bin=h$breaks[-length(h$breaks)],
+    SNPs_kb=h$counts/(bin_width/1000)
+  )
+  bins$SNPs_kb_capped <- pmin(bins$SNPs_kb,max_snp_kb)
+  
+
+  bins$Pair<-pair
+  stack_list[[pair]]<-bins
+  
+  
+  write.table(bins,
+              file=file.path(outdir,
+                             paste0("snp_bins_",gsub(" ","_",pair),".txt")),
+              sep="\t",quote=FALSE,row.names=FALSE)
+  
+  basefile <- file.path(outdir,
+                        paste0("snp_bins_",gsub(" ","_",pair)))
+  
+  wbp <- createWorkbook()
+  addWorksheet(wbp,"Bins")
+  writeData(wbp,"Bins",bins)
+  saveWorkbook(wbp,paste0(basefile,".xlsx"),overwrite=TRUE)
+
+  
+  p <- ggplot(bins,aes(Bin/1000,SNPs_kb_capped))+
+    geom_line()+
+    ylim(0,max_snp_kb)+
+    theme_minimal()+
+    labs(title=pair,
+         x="Position (kb)",
+         y="SNPs/kb")
+  
+  ggsave(file.path(outdir,
+                   paste0("SNPs_lines_",gsub(" ","_",pair),".png")),
+         p,width=11,height=3,dpi=300)
+  
+  summary_rows[[pair]] <- data.frame(
+    Reference=sequence_labels[[reference_seq]],
+    Target=sequence_labels[[target]],
+    Mean_SNPs_per_kb=mean(bins$SNPs_kb),
+    Max_SNPs_per_kb=max(bins$SNPs_kb),
+    Zero_SNP_bins=sum(bins$SNPs_kb==0)
+  )
+}
+
+if(length(summary_rows)){
+  summary_df <- bind_rows(summary_rows)
+  write.table(summary_df,
+              file=file.path(outdir,"pairwise_summary.txt"),
+              sep="\t",quote=FALSE,row.names=FALSE)
+  wb <- createWorkbook()
+  addWorksheet(wb,"Summary")
+  writeData(wb,"Summary",summary_df)
+  saveWorkbook(wb,file.path(outdir,"pairwise_summary.xlsx"),overwrite=TRUE)
+}
+
+if(length(stack_list) > 0){
+  
+  stack_df <- bind_rows(stack_list)
+  
+  pstack <- ggplot(stack_df,
+                   aes(Bin/1000,SNPs_kb_capped)) +
+    geom_line() +
+    facet_wrap(~Pair,
+               ncol=1,
+               scales="fixed") +
+    ylim(0,max_snp_kb) +
+    theme_minimal() +
+    labs(title="Stacked SNP density plots",
+         x="Position (kb)",
+         y="SNPs/kb")
+  
+  ggsave(file.path(outdir,
+                   "SNPs_lines_stacked.png"),
+         pstack,
+         width=11,
+         height=max(4,1.4*length(stack_list)),
+         dpi=300)
+  
+  ggsave(file.path(outdir,
+                   "SNPs_lines_stacked.pdf"),
+         pstack,
+         width=11,
+         height=max(4,1.4*length(stack_list)))
+}
+
+cat("Finished.\n")
+

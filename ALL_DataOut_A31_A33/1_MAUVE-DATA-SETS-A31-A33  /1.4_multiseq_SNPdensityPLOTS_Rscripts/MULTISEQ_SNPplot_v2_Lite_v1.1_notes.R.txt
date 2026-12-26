@@ -1,0 +1,28 @@
+# See previous version; add these two features:
+
+# 1. After writing each snp_bins TXT:
+
+basefile <- file.path(outdir,paste0("snp_bins_",gsub(" ","_",pair)))
+write.table(...)
+wbp<-createWorkbook();addWorksheet(wbp,"Bins");writeData(wbp,"Bins",bins);saveWorkbook(wbp,paste0(basefile,".xlsx"),overwrite=TRUE)
+
+#
+
+# 2. Before loop: stack_list<-list()
+
+In loop after bins created:
+
+bins$Pair<-pair
+stack_list[[pair]]<-bins
+
+#
+# 3. After summary:
+
+stack_df<-bind_rows(stack_list)
+pstack<-ggplot(stack_df,aes(Bin/1000,SNPs_kb_capped))+geom_line()+
+facet_wrap(~Pair,ncol=1,scales="fixed")+ylim(0,max_snp_kb)+theme_minimal()+
+labs(title="Stacked SNP density plots",x="Position (kb)",y="SNPs/kb")
+ggsave(file.path(outdir,"SNPs_lines_stacked.png"),pstack,width=11,height=max(4,1.4*length(stack_list)),dpi=300)
+ggsave(file.path(outdir,"SNPs_lines_stacked.pdf"),pstack,width=11,height=max(4,1.4*length(stack_list)))
+
+

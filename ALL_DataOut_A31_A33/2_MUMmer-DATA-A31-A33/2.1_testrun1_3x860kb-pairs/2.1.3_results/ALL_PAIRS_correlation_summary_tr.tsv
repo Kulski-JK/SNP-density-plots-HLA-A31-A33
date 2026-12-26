@@ -1,0 +1,4 @@
+Pair	Annotation	Seq1_Length_bp	Total_MUMmer_SNPs	Total_Mauve_SNPs	Pearson_r	Pearson_p	Spearman_rho	Spearman_p	MUMmer_Structural_Breaks_>=1kb
+1_NA18945_2_A31_HLA-FtoE-1_vs_22_HG03831_1_A33_HLA-FtoE-22	A31 vs A33 (1 v 22)	858742	2800	2527	0.8469	2.51e-237	0.9284	0.00e+00	172.9-178.6kb
+1_NA18945_2_A31_HLA-FtoE-1_vs_27_HG02080_1_A33_HLA-FtoE-27	A31 vs A33 (1 v 27)	858742	1810	1848	0.9925	0.00e+00	0.9984	0.00e+00	None
+18_HG02818_1_A33_HLA-FtoE-18_vs_2_HG02886_2_A31_HLA-FtoE-2	A33 vs A31 (18 v 2)	858518	1707	1731	0.9936	0.00e+00	0.9975	0.00e+00	None

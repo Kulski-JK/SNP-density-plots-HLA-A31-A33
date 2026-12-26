@@ -1,0 +1,6 @@
+Pair	Seq1	Seq2	Total_Bins_1kb	Collinear_Bins_Included	Excluded_Indel_Bins_(<500bp_aligned)	Total_MUMmer_SNPs	Mean_SNPs_per_aligned_kb	Num_Changepoint_Segments	Total_Conserved_Segment_kb	Total_Divergent_Segment_kb	Algorithmic_XO_Boundaries
+1_A31_HG02011.1_500kb_vs_11_A1_HG00096.2_500kb	1_A31_HG02011.1_500kb	11_A1_HG00096.2_500kb	500	418	82	2605	6.28	8	73.0	427.0	128.0kb->Divergent_HighSNP; 173.0kb->Divergent_HighSNP; 178.0kb->Divergent_HighSNP; 218.0kb->Divergent_HighSNP; 231.0kb->Divergent_HighSNP; 261.0kb->Conserved_LowSNP; 334.0kb->Divergent_HighSNP
+1_A31_HG02011.1_500kb_vs_9_A31_NA18939.1_500kb	1_A31_HG02011.1_500kb	9_A31_NA18939.1_500kb	500	500	0	878	1.76	4	346.0	154.0	45.0kb->Divergent_HighSNP; 121.0kb->Conserved_LowSNP; 467.0kb->Divergent_HighSNP
+1_A31_HG02011.1_500kb_vs_3_A33_HG02587.1_500kb	1_A31_HG02011.1_500kb	3_A33_HG02587.1_500kb	500	499	1	1021	2.06	2	391.0	109.0	109.0kb->Conserved_LowSNP
+1_A31_HG02011.1_500kb_vs_4_A33_HG02666.2_500kb	1_A31_HG02011.1_500kb	4_A33_HG02666.2_500kb	500	498	2	1084	2.19	3	417.0	83.0	52.0kb->Divergent_HighSNP; 83.0kb->Conserved_LowSNP
+1_A31_HG02011.1_500kb_vs_2_A31_HG02554.2_500kb	1_A31_HG02011.1_500kb	2_A31_HG02554.2_500kb	500	499	1	523	1.06	2	473.0	27.0	27.0kb->Conserved_LowSNP
